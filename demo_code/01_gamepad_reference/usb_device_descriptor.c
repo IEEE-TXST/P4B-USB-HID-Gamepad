@@ -28,6 +28,28 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+/*
+ * WHAT: Every byte of static data that tells a host PC what this USB
+ * device is: its vendor/product IDs, its configuration (endpoints,
+ * interfaces), its HID report format (the gamepad's actual axis/button
+ * layout), and the human-readable strings a host displays for it.
+ *
+ * HOW: USB descriptors are plain, fixed-format byte arrays defined by the
+ * USB specification itself; this file builds each one as a uint8_t array
+ * with every byte's meaning documented inline, then exposes a handful of
+ * "get descriptor" functions the device stack calls whenever the host asks
+ * for one during enumeration. The device and configuration descriptors are
+ * almost entirely unmodified from NXP's mouse example; the report
+ * descriptor (g_UsbDeviceHidGamepadReportDescriptor, further down) is the
+ * one designed entirely from scratch for this project.
+ *
+ * WHY: This file is where "is this device a gamepad, and what does its
+ * data mean" is actually defined, everything gamepad.c does at runtime
+ * (reading sensors, sending reports) only makes sense in terms of the
+ * exact byte layout promised here. Getting any length or field wrong in
+ * this file is a classic, hard-to-debug way for USB enumeration to fail or
+ * for a host to misinterpret perfectly good sensor data.
+ */
 #include "usb_device_config.h"
 #include "usb.h"
 #include "usb_device.h"
@@ -50,6 +72,15 @@
  ******************************************************************************/
 
 /* hid gamepad endpoint information */
+/*
+ * WHAT: Describes the one USB endpoint this device uses: an interrupt IN
+ * endpoint (device-to-host only) that carries gamepad reports.
+ * WHY: HID devices conventionally use an interrupt endpoint (rather than
+ * bulk or isochronous) for their reports: it guarantees the host polls it
+ * at a bounded interval (FS_HID_GAMEPAD_INTERRUPT_IN_INTERVAL, 10ms), which
+ * is exactly the low-latency, small-and-regular data pattern a game
+ * controller's input needs.
+ */
 usb_device_endpoint_struct_t g_UsbDeviceHidGamepadEndpoints[USB_HID_GAMEPAD_ENDPOINT_COUNT] = {
     /* HID gamepad interrupt IN pipe */
     {
@@ -86,12 +117,31 @@ usb_device_interface_list_t g_UsbDeviceHidGamepadInterfaceList[USB_DEVICE_CONFIG
     },
 };
 
+/*
+ * WHAT: The top-level struct the SDK's USB class layer uses to find
+ * everything about this HID device (its interfaces, its class type).
+ * WHY: kUSB_DeviceClassTypeHid is what tells the generic USB device stack
+ * to treat this device using the HID class driver specifically, which is
+ * what makes descriptor requests like "get HID report descriptor" (further
+ * down) get routed correctly.
+ */
 usb_device_class_struct_t g_UsbDeviceHidGamepadConfig = {
     g_UsbDeviceHidGamepadInterfaceList, /* The interface list of the HID gamepad */
     kUSB_DeviceClassTypeHid,          /* The HID class type */
     USB_DEVICE_CONFIGURATION_COUNT,   /* The configuration count */
 };
 
+/*
+ * WHAT: The USB Device Descriptor: the very first thing a host reads when
+ * this device is plugged in, identifying its vendor, product, and USB
+ * class at the top level.
+ * WHY: SubClass/Protocol are both 0x00 here (USB_DEVICE_CLASS etc.), not
+ * the HID class code itself: the device-level class is left generic
+ * (0x00, "defined at interface level") because the actual HID class is
+ * declared later, per-interface, in the configuration descriptor below;
+ * this two-level class declaration is a standard USB pattern that lets one
+ * device expose multiple interfaces of different classes if needed.
+ */
 uint8_t g_UsbDeviceDescriptor[USB_DESCRIPTOR_LENGTH_DEVICE] = {
     USB_DESCRIPTOR_LENGTH_DEVICE, /* Size of this descriptor in bytes */
     USB_DESCRIPTOR_TYPE_DEVICE,   /* DEVICE Descriptor Type */
@@ -119,6 +169,20 @@ uint8_t g_UsbDeviceDescriptor[USB_DESCRIPTOR_LENGTH_DEVICE] = {
     USB_DEVICE_CONFIGURATION_COUNT,                  /* Number of possible configurations */
 };
 
+/*
+ * WHAT: The Configuration Descriptor: one combined block describing this
+ * device's single configuration, its one interface, its HID sub-descriptor,
+ * and its one endpoint, all concatenated together as the USB spec requires.
+ * HOW: Four descriptor "chunks" appear back to back in this one array:
+ * Configuration header, Interface descriptor, HID descriptor, Endpoint
+ * descriptor; USB_DESCRIPTOR_LENGTH_CONFIGURATION_ALL (34) is the sum of
+ * all four chunks' lengths, which is why that constant has to be kept in
+ * sync if any chunk's size ever changes.
+ * WHY: The USB spec requires exactly this nesting (a config descriptor's
+ * "get" request returns itself PLUS every descriptor logically underneath
+ * it in one response) so a host can learn a device's entire configuration
+ * in a single control transfer instead of many round trips.
+ */
 uint8_t g_UsbDeviceConfigurationDescriptor[USB_DESCRIPTOR_LENGTH_CONFIGURATION_ALL] = {
     USB_DESCRIPTOR_LENGTH_CONFIGURE, /* Size of this descriptor in bytes */
     USB_DESCRIPTOR_TYPE_CONFIGURE,   /* CONFIGURATION Descriptor Type */
@@ -214,6 +278,27 @@ uint8_t g_UsbDeviceQualifierDescriptor[USB_DESCRIPTOR_LENGTH_DEVICE_QUALITIER] =
  *   byte 1: Y axis, signed 8-bit, -127 to 127
  *   byte 2: bit 0 = button 1, bit 1 = button 2, bits 2-7 = padding (always 0)
  */
+/*
+ * WHAT: The HID Report Descriptor: a small program, in HID's own bytecode
+ * format, that tells the host OS exactly how to interpret each byte of
+ * every report this device sends (which byte is which axis, its numeric
+ * range, which bits are buttons).
+ * HOW: Read top to bottom as a sequence of HID "items" (each a 1-byte tag
+ * plus 0-2 data bytes): declares a Gamepad usage under a Physical
+ * collection with an X/Y pointer (two 8-bit signed axes, -127 to 127,
+ * absolute not relative), then under a separate collection, two 1-bit
+ * buttons, then 6 bits of constant padding so the buttons byte comes out
+ * to a whole 8 bits.
+ * WHY: This is the one file in the whole project where "byte 0 is X,
+ * byte 2 bit 0 is button 1" becomes a contract the host OS actually
+ * enforces; gamepad.c's USB_DeviceHidGamepadAction packs buffer[0..2] to
+ * EXACTLY match this layout, and any mismatch between the two (an extra
+ * byte here, a bit in the wrong place there) would make the host
+ * misinterpret otherwise-correct sensor data, not fail loudly. Padding
+ * bits (Input Constant) matter for the same reason struct padding matters
+ * in C: bytes 2's 6 unused bits still have to be declared as SOMETHING, or
+ * the report's total bit count wouldn't add up to a whole number of bytes.
+ */
 uint8_t g_UsbDeviceHidGamepadReportDescriptor[USB_DESCRIPTOR_LENGTH_HID_GAMEPAD_REPORT] = {
     0x05U, 0x01U, /* Usage Page (Generic Desktop) */
     0x09U, 0x05U, /* Usage (Gamepad) */
@@ -246,10 +331,15 @@ uint8_t g_UsbDeviceHidGamepadReportDescriptor[USB_DESCRIPTOR_LENGTH_HID_GAMEPAD_
     0xC0U /* End Collection (Application) */
 };
 
+/* Standard header identifying this string table's language (0x0409 = US
+   English), required by USB before any real string can be requested. */
 uint8_t g_UsbDeviceString0[USB_DESCRIPTOR_LENGTH_STRING0] = {
     sizeof(g_UsbDeviceString0), USB_DESCRIPTOR_TYPE_STRING, 0x09U, 0x04U,
 };
 
+/* Manufacturer string, "NXP SEMICONDUCTORS", inherited unchanged from the
+   mouse example; each character is followed by a 0x00 byte because USB
+   string descriptors are UTF-16LE, not plain ASCII. */
 uint8_t g_UsbDeviceString1[USB_DESCRIPTOR_LENGTH_STRING1] = {
     sizeof(g_UsbDeviceString1),
     USB_DESCRIPTOR_TYPE_STRING,
@@ -316,6 +406,14 @@ uint8_t g_UsbDeviceString2[USB_DESCRIPTOR_LENGTH_STRING2] = {
     'D', 0x00U,
 };
 
+/*
+ * WHAT: Bookkeeping arrays tying the three string descriptors above into
+ * one lookup table the get-string-descriptor code below can index into.
+ * WHY: USB string requests come in as a plain index number (0, 1, or 2);
+ * these arrays are what let the get-descriptor function translate "give me
+ * string index 2" into "return g_UsbDeviceString2, this many bytes" via a
+ * simple array lookup rather than a chain of if/else.
+ */
 uint32_t g_UsbDeviceStringDescriptorLength[USB_DEVICE_STRING_COUNT] = {
     sizeof(g_UsbDeviceString0), sizeof(g_UsbDeviceString1), sizeof(g_UsbDeviceString2),
 };
@@ -336,6 +434,21 @@ usb_language_list_t g_UsbDeviceLanguageList = {
  * Code
  ******************************************************************************/
 
+/*
+ * WHAT: A family of small "get descriptor" functions the USB device stack
+ * calls whenever the host requests each specific descriptor type during
+ * enumeration or later operation.
+ * HOW: Each one just points the caller's buffer/length fields at the
+ * already-built static array above and returns success (or
+ * kStatus_USB_InvalidRequest for an out-of-range index); none of them
+ * build anything at request time, all the real work happened once, above,
+ * when the arrays were declared.
+ * WHY: This indirection (asking a function for a descriptor, rather than
+ * the stack reading the arrays directly) is what the SDK's device-class
+ * abstraction requires, so the same generic stack code works across many
+ * different device types, each supplying its own version of these
+ * functions.
+ */
 /* Get device descriptor request */
 usb_status_t USB_DeviceGetDeviceDescriptor(usb_device_handle handle,
                                            usb_device_get_device_descriptor_struct_t *deviceDescriptor)
@@ -370,6 +483,14 @@ usb_status_t USB_DeviceGetConfigurationDescriptor(
     return kStatus_USB_InvalidRequest;
 }
 
+/*
+ * WHAT: Resolves a requested string index/language ID to the matching
+ * string descriptor.
+ * HOW: Index 0 is special-cased (it's the language list itself, per USB
+ * spec, not a real string); any other index is looked up in
+ * g_UsbDeviceLanguageList after confirming the requested language ID
+ * matches a supported one.
+ */
 /* Get device string descriptor request */
 usb_status_t USB_DeviceGetStringDescriptor(usb_device_handle handle,
                                            usb_device_get_string_descriptor_struct_t *stringDescriptor)
@@ -406,6 +527,17 @@ usb_status_t USB_DeviceGetStringDescriptor(usb_device_handle handle,
     return kStatus_USB_Success;
 }
 
+/*
+ * WHAT: Returns just the 9-byte HID sub-descriptor, which is actually a
+ * slice of the already-built configuration descriptor array, not a
+ * separate array of its own.
+ * WHY: Per USB HID spec, the HID descriptor lives embedded inside the
+ * configuration descriptor (right after the interface descriptor); rather
+ * than duplicating those same bytes in a second array, this function just
+ * computes a pointer into the existing g_UsbDeviceConfigurationDescriptor
+ * at the right offset, guaranteeing the two can never disagree with each
+ * other.
+ */
 /* Get hid descriptor request */
 usb_status_t USB_DeviceGetHidDescriptor(usb_device_handle handle, usb_device_get_hid_descriptor_struct_t *hidDescriptor)
 {
@@ -451,6 +583,15 @@ usb_status_t USB_DeviceGetHidPhysicalDescriptor(usb_device_handle handle,
  * KHCI.
  * When the EHCI is enabled, the application needs to call this fucntion to update device by using current speed.
  * The updated information includes endpoint max packet size, endpoint interval, etc. */
+/*
+ * WHAT: Patches the endpoint's packet size/interval fields in-place if the
+ * device negotiates USB High-Speed instead of Full-Speed.
+ * WHY: Not exercised on this board: the KL26Z's USB hardware only supports
+ * Full-Speed, so `speed` here is always USB_SPEED_FULL and this always
+ * takes the FS_* branch; the HS branch exists only because this file is
+ * adapted from an SDK example meant to also run on chips with High-Speed
+ * USB hardware.
+ */
 usb_status_t USB_DeviceSetSpeed(usb_device_handle handle, uint8_t speed)
 {
     usb_descriptor_union_t *descriptorHead;

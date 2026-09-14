@@ -28,6 +28,18 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+/*
+ * WHAT: Declares every size/count constant the gamepad's USB descriptors
+ * (in usb_device_descriptor.c) need, plus the function prototypes that
+ * hand those descriptors to the USB stack on request.
+ * WHY: USB descriptors are fixed-size byte arrays whose exact lengths must
+ * be known at compile time in several places at once (the array
+ * declaration itself, and the "total length" field inside the
+ * configuration descriptor that describes itself); centralizing every
+ * length as a named constant here is what keeps those multiple references
+ * from drifting out of sync with each other.
+ */
+
 #ifndef __USB_DEVICE_DESCRIPTOR_H__
 #define __USB_DEVICE_DESCRIPTOR_H__
 
@@ -44,6 +56,16 @@
 
 #define USB_DEVICE_MAX_POWER (0x32U)
 
+/*
+ * WHAT: The exact byte length of each descriptor array below.
+ * WHY: USB_DESCRIPTOR_LENGTH_HID_GAMEPAD_REPORT (50) is the one
+ * gamepad-specific value here: it's the exact byte count of
+ * g_UsbDeviceHidGamepadReportDescriptor in the .c file, verified with a
+ * small Python script that counts the report descriptor's bytes (manual,
+ * Section 8) rather than hand-counted and potentially wrong; getting this
+ * number wrong would make the host read past or short of the real
+ * descriptor when it asks for it.
+ */
 #define USB_DESCRIPTOR_LENGTH_CONFIGURATION_ALL (34U)
 #define USB_DESCRIPTOR_LENGTH_HID_GAMEPAD_REPORT (50U)
 #define USB_DESCRIPTOR_LENGTH_HID (9U)

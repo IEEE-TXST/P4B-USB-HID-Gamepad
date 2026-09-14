@@ -28,6 +28,36 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+/*
+ * WHAT: Turns this board into a real USB HID gamepad: a host PC sees it as
+ * a standard 2-axis, 2-button game controller, with axis values driven by
+ * the onboard accelerometer's tilt and buttons driven by SW1 and the touch
+ * slider.
+ *
+ * HOW: This file has two very different kinds of code in it, worth telling
+ * apart while reading: (1) a block of gamepad-specific sensor-reading and
+ * report-building functions (InitGamepadSensors through
+ * USB_DeviceHidGamepadAction), written for this project, and (2) the
+ * surrounding USB device stack plumbing (the class/device callbacks, ISR
+ * handlers, USB_DeviceApplicationInit, main), which is almost entirely
+ * unmodified boilerplate adapted from NXP's own shipped
+ * usb_device_hid_mouse SDK example, with only names changed from
+ * "mouse" to "gamepad". That second part implements the USB HID class
+ * specification itself (enumeration, descriptor requests, endpoint
+ * management) and is the same for essentially any HID device; it isn't
+ * gamepad-specific and isn't walked through line by line below for that
+ * reason, the manual's Section 7-8 cover it at the level that matters for
+ * this project (why a mouse example was the right starting point, what
+ * had to change and why).
+ *
+ * WHY: Starting from NXP's own verified, already-enumerating mouse example
+ * rather than writing a USB device from scratch is a deliberate, sound
+ * engineering choice: the USB HID class stack is complex and easy to get
+ * subtly wrong, but changing only what's functionally different about a
+ * gamepad (the report descriptor, endpoint reads replaced by sensor reads,
+ * a few identifying strings) keeps the already-correct 95% of the code
+ * completely untouched.
+ */
 #include "usb_device_config.h"
 #include "usb.h"
 #include "usb_device.h"
@@ -81,6 +111,16 @@ static void USB_DeviceApplicationInit(void);
  * Variables
  ******************************************************************************/
 
+/*
+ * WHAT: The USB-visible report buffer and this device's overall state
+ * struct.
+ * WHY: USB_DATA_ALIGNMENT and USB_GLOBAL are SDK macros ensuring this
+ * buffer sits in memory this chip's USB hardware can actually DMA to/from
+ * directly; g_UsbDeviceHidGamepad.buffer (set in
+ * USB_DeviceApplicationInit) points at this same array, so
+ * USB_DeviceHidGamepadAction writes reports straight into USB-ready
+ * memory.
+ */
 USB_GLOBAL USB_DATA_ALIGNMENT static uint8_t s_GamepadBuffer[USB_HID_GAMEPAD_REPORT_LENGTH];
 usb_hid_gamepad_struct_t g_UsbDeviceHidGamepad;
 
@@ -120,6 +160,8 @@ static uint8_t g_accelAddr = 0U;
 static i2c_master_transfer_t g_accelXfer;
 static tsi_calibration_data_t g_tsiBaseline;
 
+/* Same I2C register read/write shape as P1's accelerometer demo and
+   P4-A's command handlers; see those files for the full explanation. */
 static bool AccelReadRegs(uint8_t reg, uint8_t *dst, uint32_t count)
 {
     g_accelXfer.slaveAddress = g_accelAddr;
@@ -146,6 +188,20 @@ static bool AccelWriteReg(uint8_t reg, uint8_t value)
     return I2C_MasterTransferBlocking(I2C0, &g_accelXfer) == kStatus_Success;
 }
 
+/*
+ * WHAT: One-time setup for all three input sources this gamepad reads:
+ * the accelerometer (both axes), SW1 (button 1), and the touch slider
+ * (button 2).
+ * HOW: Accelerometer probing/configuration is the same probe-then-
+ * standby-range-active sequence as P1/P4-A; SW1 is configured as a plain
+ * digital input; the touch slider is initialized and calibrated exactly
+ * as in P1's touch demo, but only used as a simple threshold button here
+ * (button 2), not a continuous slider position.
+ * WHY: Reusing three already-verified P1 peripheral setups, rather than
+ * writing new ones, is deliberate: this project's actual new work is
+ * turning those readings into a valid USB HID report, not re-solving I2C
+ * or TSI configuration a third time.
+ */
 static void InitGamepadSensors(void)
 {
     static const uint8_t kAccelAddresses[] = {0x1CU, 0x1DU, 0x1EU, 0x1FU};
@@ -187,6 +243,16 @@ static void InitGamepadSensors(void)
     TSI_Calibrate(TSI0, &g_tsiBaseline);
 }
 
+/*
+ * WHAT: Reads one accelerometer axis (X or Y, selected by which MSB
+ * register is passed in) and converts it to milli-g.
+ * HOW: Reads 2 bytes starting at msbReg, unpacks the 14-bit-in-16-bit value
+ * (same shift-by-2 unpacking as P1), then scales by 488/1000 for this
+ * chip's 0.488 mg/count sensitivity at +/-4g range.
+ * WHY: Factored out as its own function (rather than inlined twice) since
+ * USB_DeviceHidGamepadAction below needs the identical conversion for both
+ * X and Y, just starting at a different register.
+ */
 static int16_t ReadAccelAxisMg(uint8_t msbReg)
 {
     uint8_t raw[2];
@@ -203,6 +269,19 @@ static int16_t ReadAccelAxisMg(uint8_t msbReg)
    (roughly a 45-degree tilt) maps to full deflection; anything beyond that
    clamps rather than wrapping, so a hard tilt reads as "fully pushed," not
    as a nonsense value. */
+/*
+ * WHAT: Converts a milli-g tilt reading into the signed byte range
+ * (-127..127) a USB HID joystick axis report expects.
+ * HOW: Scales mg linearly by 127/1000, then clamps the result to the
+ * -127..127 range instead of letting it overflow or wrap.
+ * WHY: The clamp is the important line here, not the scaling: without it,
+ * a hard tilt beyond +/-1000 mg would produce a scaled value outside the
+ * int8_t range, and the cast to (int8_t) in
+ * USB_DeviceHidGamepadAction below would silently wrap it into a
+ * nonsensical, possibly opposite-signed value. Clamping first guarantees
+ * "tilted hard" always reads as "fully pushed to one side," the behavior a
+ * host game or application actually expects from a joystick axis.
+ */
 static int8_t ScaleMgToAxis(int16_t mg)
 {
     int32_t scaled = ((int32_t)mg * 127) / 1000;
@@ -217,6 +296,17 @@ static int8_t ScaleMgToAxis(int16_t mg)
     return (int8_t)scaled;
 }
 
+/*
+ * WHAT: Reads the touch slider's electrode 1 and reports whether it's
+ * currently being touched.
+ * HOW: Same software-triggered polling TSI read as P1's demo, then
+ * compares the live counter against the calibrated baseline plus a fixed
+ * threshold.
+ * WHY: Reused as a simple boolean button here, not the continuous 0-100
+ * slider position P1's dashboard computed: a gamepad button only needs a
+ * yes/no touch decision, so the extra math P1 does to combine two
+ * electrodes into a position isn't needed for this use.
+ */
 static bool ReadTouchButton(void)
 {
     uint16_t counter;
@@ -238,6 +328,22 @@ static bool ReadTouchButton(void)
    once to kick off the first report, and then again every time the
    previous one finishes sending (Section 10 of the manual explains why
    that pattern needs no timer of its own). */
+/*
+ * WHAT: The core of this whole project: reads every sensor once, packs the
+ * result into the 3-byte HID report format, and hands it to the USB stack
+ * to transmit.
+ * HOW: Reads both accelerometer axes and both buttons, scales the axes via
+ * ScaleMgToAxis, packs the two button booleans into individual bits of
+ * buffer[2] (bit 0 = SW1, bit 1 = touch), then calls USB_DeviceHidSend to
+ * queue the report on the IN endpoint.
+ * WHY: This function is called from USB_DeviceHidGamepadCallback's
+ * kUSB_DeviceHidEventSendResponse case (further down), i.e. every time the
+ * PREVIOUS report finishes transmitting, this immediately builds and sends
+ * the next one. That self-sustaining chain (send triggers a callback,
+ * which triggers the next send) is what gives the host a continuous stream
+ * of fresh sensor data with no polling timer of its own needed on the
+ * firmware side; see the manual, Section 10, for the full reasoning.
+ */
 static usb_status_t USB_DeviceHidGamepadAction(void)
 {
     int16_t xMg = ReadAccelAxisMg(0x01U); /* OUT_X_MSB */
@@ -252,6 +358,22 @@ static usb_status_t USB_DeviceHidGamepadAction(void)
     return USB_DeviceHidSend(g_UsbDeviceHidGamepad.hidHandle, USB_HID_GAMEPAD_ENDPOINT_IN, g_UsbDeviceHidGamepad.buffer,
                              USB_HID_GAMEPAD_REPORT_LENGTH);
 }
+
+/*
+ * ==================== USB HID class stack plumbing below ====================
+ * Everything from here to end of file is standard USB HID device-class
+ * machinery: handling the class-level and device-level events the USB
+ * stack raises during enumeration and operation (bus reset, get/set
+ * configuration, descriptor requests, attach/detach), plus the ISR
+ * wiring and application entry point every USB device on this SDK needs.
+ * This is adapted essentially unchanged from NXP's own usb_device_hid_mouse
+ * example (only "mouse" renamed to "gamepad" throughout), since none of it
+ * is specific to being a gamepad rather than a mouse or any other simple
+ * HID device; it implements the USB HID class specification itself. The
+ * one place gamepad-specific behavior plugs back in is the
+ * kUSB_DeviceHidEventSendResponse case below, which is what calls
+ * USB_DeviceHidGamepadAction (above) to keep the report stream flowing.
+ */
 
 /* The hid class callback */
 static usb_status_t USB_DeviceHidGamepadCallback(class_handle_t handle, uint32_t event, void *param)
@@ -524,6 +646,9 @@ static usb_status_t USB_DeviceCallback(usb_device_handle handle, uint32_t event,
     return error;
 }
 
+/* ---- ISR wiring: the SDK compiles in only the branch matching this
+   board's actual USB controller (KHCI for the KL26Z); each handler just
+   forwards the interrupt into the USB stack's own ISR function. ---- */
 #if defined(USB_DEVICE_CONFIG_EHCI) && (USB_DEVICE_CONFIG_EHCI > 0U)
 void USBHS_IRQHandler(void)
 {
@@ -571,6 +696,16 @@ void USB1_IRQHandler(void)
 }
 #endif
 
+/*
+ * WHAT: One-time bring-up of the USB hardware/clocks/stack, this board's
+ * sensors, and the HID class driver, ending with the device actually
+ * starting to advertise itself on the bus.
+ * WHY: This is standard USB_DeviceClassInit/USB_DeviceRun boilerplate the
+ * SDK requires for any HID device; the one project-specific line is the
+ * InitGamepadSensors() call inserted into the middle of it, right where
+ * NXP's original mouse example would have initialized its own input
+ * source.
+ */
 static void USB_DeviceApplicationInit(void)
 {
     uint8_t irqNumber;
@@ -669,6 +804,9 @@ static void USB_DeviceApplicationInit(void)
     g_UsbDeviceHidGamepad.deviceHandle = NULL;
     g_UsbDeviceHidGamepad.buffer = s_GamepadBuffer;
 
+    /* This is the one line in this whole function that's gamepad-specific:
+       bring up the accelerometer, button, and touch slider before the USB
+       stack can possibly ask for the first report. */
     InitGamepadSensors();
 
 #if (defined(USB_DEVICE_CHARGER_DETECT_ENABLE) && (USB_DEVICE_CHARGER_DETECT_ENABLE > 0U)) && \
@@ -808,6 +946,16 @@ void USB_DeviceAppTask(void *parameter)
 }
 #endif
 
+/*
+ * WHAT: Program entry point: bring up the board, start the USB gamepad,
+ * then service whichever USB task functions this SDK build needs.
+ * WHY: Note there's no application logic of its own in this loop: once
+ * USB_DeviceApplicationInit() has started the device, everything that
+ * matters (reading sensors, building reports, sending them) happens
+ * inside the callback chain rooted at kUSB_DeviceHidEventSendResponse,
+ * not here. This loop's only job is to keep calling the SDK's own
+ * task-servicing functions, exactly as NXP's original mouse example did.
+ */
 #if defined(__CC_ARM) || defined(__GNUC__)
 int main(void)
 #else
