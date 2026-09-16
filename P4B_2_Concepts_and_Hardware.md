@@ -8,17 +8,41 @@
 
 Builds on P1 (the accelerometer, touch slider, and interrupts this project reuses directly) and P2/P3 (both complete, per the prerequisite, for general comfort with peripheral configuration and interrupt-driven firmware). Everything below is new to P4-B.
 
-**USB enumeration.** The sequence a USB device and host go through the instant a device is plugged in: the host resets the device, asks for its device descriptor (a small summary: vendor, product, device class), assigns it a unique address on the bus, asks for its configuration descriptor (a longer structure describing interfaces and endpoints), and finally activates that configuration. Only after all of this succeeds does the device actually start working. Every step is a request-response exchange on endpoint 0 (the "control endpoint"), which every USB device has by definition.
+#### USB enumeration
 
-**Descriptors, and why they're layered.** A device descriptor is small and generic (this device exists, here's broadly what it is). A configuration descriptor is bigger and contains one or more interface descriptors (what distinct functions this device offers). An interface can further contain class-specific descriptors, for a HID device, that means a HID descriptor plus a report descriptor. This layering is what lets a single USB device present as several distinct pieces of functionality if needed (a webcam with a microphone, for example, is two interfaces in one device); this project only ever has one interface, but the same layered structure is still there.
+The sequence a USB device and host go through the instant a device is plugged in: the host resets the device, asks for its device descriptor (a small summary: vendor, product, device class), assigns it a unique address on the bus, asks for its configuration descriptor (a longer structure describing interfaces and endpoints), and finally activates that configuration.
 
-**The HID report descriptor.** A separate, compact binary language (not free text, not readable without a decoder) that tells the host, precisely, byte and bit, what a HID device's reports contain: how many bytes, which bits mean what, and their valid range. Windows, macOS, Linux, and every browser all include a generic HID report descriptor parser built into the OS itself, which is the entire reason HID devices need no driver: the OS doesn't need to know in advance what a "gamepad" or "custom sensor device" looks like, it reads the description the device itself provides at enumeration time and configures itself on the spot. This is also why getting the descriptor wrong is a uniquely quiet kind of bug: the OS will happily accept and try to use a malformed descriptor, just incorrectly.
+Only after all of this succeeds does the device actually start working. Every step is a request-response exchange on endpoint 0 (the "control endpoint"), which every USB device has by definition.
 
-**HID vs. CDC, and why one needs a driver and the other doesn't.** CDC (Communication Device Class, what a virtual serial port uses, like this board's own OpenSDA connection) has a fixed, simple report format the class spec itself defines, but interacting with it as "a serial port" requires OS-specific driver glue to expose it that way to applications. HID's self-describing report descriptor means the OS can build a generic, correct interface to the device without ever needing device-specific code: this is a deliberate design trade-off in the USB HID specification, not an accident, and it's exactly why this project's descriptor design work is the thing that makes driver-free operation possible at all.
+#### Descriptors, and why they're layered
 
-**Endpoints.** A USB device's control endpoint (endpoint 0) handles descriptor requests and configuration; separate from that, most devices have one or more additional endpoints for their actual data. This project uses one interrupt IN endpoint: "interrupt" here doesn't mean a CPU interrupt, it's a USB transfer type meaning the host polls this endpoint at a fixed interval (Section 10) and the device replies with its latest data whenever asked.
+A device descriptor is small and generic (this device exists, here's broadly what it is). A configuration descriptor is bigger and contains one or more interface descriptors (what distinct functions this device offers). An interface can further contain class-specific descriptors, for a HID device, that means a HID descriptor plus a report descriptor.
 
-**Sensor-to-report mapping.** The board's actual sensors (14-bit accelerometer readings in milli-g, a digital button state, a touch-slider threshold) don't naturally look like a HID gamepad report (signed 8-bit axes, single-bit buttons). Converting from one representation to the other, correctly, with sensible clamping at the edges, is genuine engineering work, covered in Section 9.
+This layering is what lets a single USB device present as several distinct pieces of functionality if needed (a webcam with a microphone, for example, is two interfaces in one device); this project only ever has one interface, but the same layered structure is still there.
+
+#### The HID report descriptor
+
+A separate, compact binary language (not free text, not readable without a decoder) that tells the host, precisely, byte and bit, what a HID device's reports contain: how many bytes, which bits mean what, and their valid range.
+
+Windows, macOS, Linux, and every browser all include a generic HID report descriptor parser built into the OS itself, which is the entire reason HID devices need no driver: the OS doesn't need to know in advance what a "gamepad" or "custom sensor device" looks like, it reads the description the device itself provides at enumeration time and configures itself on the spot.
+
+This is also why getting the descriptor wrong is a uniquely quiet kind of bug: the OS will happily accept and try to use a malformed descriptor, just incorrectly.
+
+#### HID vs. CDC, and why one needs a driver and the other doesn't
+
+CDC (Communication Device Class, what a virtual serial port uses, like this board's own OpenSDA connection) has a fixed, simple report format the class spec itself defines, but interacting with it as "a serial port" requires OS-specific driver glue to expose it that way to applications.
+
+HID's self-describing report descriptor means the OS can build a generic, correct interface to the device without ever needing device-specific code: this is a deliberate design trade-off in the USB HID specification, not an accident, and it's exactly why this project's descriptor design work is the thing that makes driver-free operation possible at all.
+
+#### Endpoints
+
+A USB device's control endpoint (endpoint 0) handles descriptor requests and configuration; separate from that, most devices have one or more additional endpoints for their actual data.
+
+This project uses one interrupt IN endpoint: "interrupt" here doesn't mean a CPU interrupt, it's a USB transfer type meaning the host polls this endpoint at a fixed interval (Section 10) and the device replies with its latest data whenever asked.
+
+#### Sensor-to-report mapping
+
+The board's actual sensors (14-bit accelerometer readings in milli-g, a digital button state, a touch-slider threshold) don't naturally look like a HID gamepad report (signed 8-bit axes, single-bit buttons). Converting from one representation to the other, correctly, with sensible clamping at the edges, is genuine engineering work, covered in Section 9.
 
 ## 5. Hardware and Software Reference
 

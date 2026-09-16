@@ -29,17 +29,31 @@ Same rule as every prior manual, with the same extra emphasis P4-A gave the whit
 
 Project leaders: bench-test `demo_code/01_gamepad_reference/` end to end, on a real board plugged into a real PC, before WS8. USB enumeration is uniquely unforgiving to debug blind: when something is wrong, the usual symptom is not an error message, it's the device simply not showing up, or Windows silently falling back to a generic (and wrong) driver. A leader who has seen this exact firmware enumerate correctly once has something concrete to compare a stuck group's board against.
 
-**A note on accuracy:** this project was built by starting from NXP's own shipped, working USB HID mouse example, not by writing USB stack code from scratch, because the generic USB enumeration and HID class-request handling in that example needs zero changes to work for any HID device, gamepad included. What actually changed (the report descriptor, the SubClass/Protocol codes, the sensor-to-report mapping) is documented field by field in this manual, and the compiled binary's actual descriptor bytes were extracted and checked against the design after building, not just assumed correct. Section 21 has the full trail.
+#### A note on accuracy
+
+This project was built by starting from NXP's own shipped, working USB HID mouse example, not by writing USB stack code from scratch, because the generic USB enumeration and HID class-request handling in that example needs zero changes to work for any HID device, gamepad included.
+
+What actually changed (the report descriptor, the SubClass/Protocol codes, the sensor-to-report mapping) is documented field by field in this manual, and the compiled binary's actual descriptor bytes were extracted and checked against the design after building, not just assumed correct. Section 21 has the full trail.
 
 ---
 
 ## 0. Why This Session Exists
 
-Every device you've plugged into a computer, a mouse, a keyboard, a flash drive, went through a conversation with the operating system before it did anything useful: "here's what kind of device I am, here's what I can do, here's how my data is structured." That conversation is USB enumeration, and for the specific case of HID (Human Interface Devices), it's also why a mouse or a keyboard just works the instant you plug it in, no driver install, no restart. P4-B is where you make the FRDM-KL26Z hold up its end of that conversation convincingly enough that a completely unmodified PC believes it's a real gamepad. This is a genuinely different kind of hard than the earlier capstone: there's no compiler error waiting for you if you get a descriptor field wrong, only a device that mysteriously doesn't work, or works partially, or works on one OS and not another. Patience and careful, byte-by-byte verification, the habit this whole manual series has tried to model, matter more here than almost anywhere else in the curriculum.
+Every device you've plugged into a computer, a mouse, a keyboard, a flash drive, went through a conversation with the operating system before it did anything useful: "here's what kind of device I am, here's what I can do, here's how my data is structured." That conversation is USB enumeration, and for the specific case of HID (Human Interface Devices), it's also why a mouse or a keyboard just works the instant you plug it in, no driver install, no restart.
+
+P4-B is where you make the FRDM-KL26Z hold up its end of that conversation convincingly enough that a completely unmodified PC believes it's a real gamepad. This is a genuinely different kind of hard than the earlier capstone: there's no compiler error waiting for you if you get a descriptor field wrong, only a device that mysteriously doesn't work, or works partially, or works on one OS and not another.
+
+Patience and careful, byte-by-byte verification, the habit this whole manual series has tried to model, matter more here than almost anywhere else in the curriculum.
 
 ## 2. Purpose
 
-By the end of this project, every group has: a HID report descriptor they understand well enough to explain field by field; a board that enumerates on any PC as a driver-free gamepad; two absolute axes driven by real accelerometer tilt; two buttons driven by the push button and the touch slider; and a live demonstration on a browser-based Gamepad API tester at the Nov 19 showcase.
+By the end of this project, every group has:
+
+- A HID report descriptor they understand well enough to explain field by field.
+- A board that enumerates on any PC as a driver-free gamepad.
+- Two absolute axes driven by real accelerometer tilt.
+- Two buttons driven by the push button and the touch slider.
+- A live demonstration on a browser-based Gamepad API tester at the Nov 19 showcase.
 
 ## 3. Prerequisites
 

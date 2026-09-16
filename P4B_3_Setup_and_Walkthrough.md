@@ -12,7 +12,11 @@ Everything from prior projects still applies. New for P4-B: **any modern browser
 
 ## 6. Reusing NXP's Own USB Stack, Deliberately
 
-`demo_code/01_gamepad_reference/` is not written from scratch. It starts from `SDK_2_2_0_FRDM-KL26Z/boards/frdmkl26z/usb_examples/usb_device_hid_mouse/bm/`, NXP's own shipped, working example, and changes only what a gamepad genuinely needs to differ from a mouse. This is a deliberate choice, not a shortcut: `usb_device_ch9.c` (the chapter-9 enumeration state machine every USB device needs) and `usb_device_class.c`/`usb_device_hid.c` (generic HID class request handling) contain zero mouse-specific code, confirmed by checking, and reimplementing several hundred lines of USB protocol state machine by hand, for a part of the system that doesn't need to change, would only introduce risk without teaching anything the mouse example doesn't already demonstrate correctly. What you should spend your own effort understanding and being able to explain is exactly the part that *did* change: Sections 8 through 10.
+`demo_code/01_gamepad_reference/` is not written from scratch. It starts from `SDK_2_2_0_FRDM-KL26Z/boards/frdmkl26z/usb_examples/usb_device_hid_mouse/bm/`, NXP's own shipped, working example, and changes only what a gamepad genuinely needs to differ from a mouse.
+
+This is a deliberate choice, not a shortcut: `usb_device_ch9.c` (the chapter-9 enumeration state machine every USB device needs) and `usb_device_class.c`/`usb_device_hid.c` (generic HID class request handling) contain zero mouse-specific code, confirmed by checking, and reimplementing several hundred lines of USB protocol state machine by hand, for a part of the system that doesn't need to change, would only introduce risk without teaching anything the mouse example doesn't already demonstrate correctly.
+
+What you should spend your own effort understanding and being able to explain is exactly the part that *did* change: Sections 8 through 10.
 
 ## 7. USB Enumeration, Traced Through This Project
 
@@ -137,7 +141,9 @@ Unlike the CRC or the report descriptor's length, this number is a design choice
 
 ## 11. SubClass and Protocol: a Correction, Not an Oversight
 
-The mouse example's HID interface descriptor uses `SubClass 0x01` (Boot Interface) and `Protocol 0x02` (Mouse). These exist because the USB HID specification defines one fixed, simplified report format each for keyboards and mice specifically, so a PC's BIOS or bootloader, which has no room for a full HID report descriptor parser, can still use a boot-protocol mouse or keyboard before a real OS driver loads. A gamepad has no such standardized boot-protocol layout; `SubClass 0x00` (No Subclass) and `Protocol 0x00` (None) are the correct, standard values for any HID device that isn't specifically a boot-protocol mouse or keyboard, and `demo_code/01_gamepad_reference/usb_device_descriptor.h` sets them that way deliberately, not by leaving the mouse example's values unchanged.
+The mouse example's HID interface descriptor uses `SubClass 0x01` (Boot Interface) and `Protocol 0x02` (Mouse). These exist because the USB HID specification defines one fixed, simplified report format each for keyboards and mice specifically, so a PC's BIOS or bootloader, which has no room for a full HID report descriptor parser, can still use a boot-protocol mouse or keyboard before a real OS driver loads.
+
+A gamepad has no such standardized boot-protocol layout; `SubClass 0x00` (No Subclass) and `Protocol 0x00` (None) are the correct, standard values for any HID device that isn't specifically a boot-protocol mouse or keyboard, and `demo_code/01_gamepad_reference/usb_device_descriptor.h` sets them that way deliberately, not by leaving the mouse example's values unchanged.
 
 ## 12. Validating Enumeration
 
