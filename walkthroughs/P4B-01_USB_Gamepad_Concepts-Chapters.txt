@@ -1,0 +1,8 @@
+0:00 Hello, computer
+0:08 The introduction
+0:21 A device that needs no special app
+0:32 Three bytes
+0:54 The map
+1:02 Tilt becomes steering
+1:25 Don't start from zero
+1:36 Two ports

@@ -1,0 +1,88 @@
+1
+00:00:00,500 --> 00:00:06,929
+Plug in a game controller and your computer just knows what it is. How? The device
+
+2
+00:00:06,929 --> 00:00:08,340
+introduces itself.
+
+3
+00:00:09,340 --> 00:00:15,559
+This introduction is called enumeration. The computer asks questions, and the device
+
+4
+00:00:15,559 --> 00:00:21,260
+answers with descriptors: little forms saying who it is and what it can send.
+
+5
+00:00:22,260 --> 00:00:29,442
+We use a family called HID, human interface devices: keyboards, mice and gamepads.
+
+6
+00:00:29,442 --> 00:00:32,420
+Computers already understand them.
+
+7
+00:00:33,420 --> 00:00:40,773
+Our gamepad sends a tiny report of three bytes. Byte zero: left and right. Byte one:
+
+8
+00:00:40,773 --> 00:00:45,500
+forward and back. Byte two: the buttons, one bit each.
+
+9
+00:00:46,000 --> 00:00:53,920
+The directions run from minus 127 to plus 127. Zero is the middle.
+
+10
+00:00:54,920 --> 00:00:59,802
+A report descriptor is the map telling the computer what each byte means. Change the
+
+11
+00:00:59,802 --> 00:01:02,360
+report and you must change the map to match.
+
+12
+00:01:03,360 --> 00:01:08,713
+A tilt of about one thousand milli-g becomes full steering. Bigger tilts are held at
+
+13
+00:01:08,713 --> 00:01:10,880
+the limit. That's called clamping.
+
+14
+00:01:11,380 --> 00:01:14,820
+Without it, a big tilt could flip into a nonsense value.
+
+15
+00:01:15,320 --> 00:01:18,600
+What does a tilt of 500 give?
+
+16
+00:01:19,100 --> 00:01:24,100
+Your turn. Pause the video.
+
+17
+00:01:24,100 --> 00:01:25,460
+About 63.
+
+18
+00:01:26,460 --> 00:01:31,186
+USB has many parts. So we start from the chip maker's working mouse example and
+
+19
+00:01:31,186 --> 00:01:33,340
+change only what makes it a gamepad.
+
+20
+00:01:33,840 --> 00:01:36,240
+Smart engineers build on tested work.
+
+21
+00:01:37,240 --> 00:01:41,840
+Programming uses the SDA port. The gamepad speaks through the other port. Remember
+
+22
+00:01:41,840 --> 00:01:42,120
+that.
+
