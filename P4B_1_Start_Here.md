@@ -25,7 +25,7 @@ Section numbers (0-20) are kept consistent across all 4 files, so "see Section 8
 
 ## How to Use This Manual
 
-Same rule as every prior manual, with the same extra emphasis P4-A gave the whiteboard step: this project's entire point is understanding the HID report descriptor well enough to have designed one yourself, not having a working binary. Try designing your own descriptor and watching enumeration fail in informative ways before opening `demo_code/`.
+**Your main guide is `demo_code/01_gamepad_reference/gamepad.c`**, a step-by-step file with the explanation written inside it; setup is in `P4B_3_Setup_and_Walkthrough.md`. Unlike the other projects it already works before you start (the board enumerates as a gamepad sending an all-zero report), and you bring the sensors in one at a time. This manual is a reference, not required reading, with one emphasis: this project's entire point is understanding the HID report descriptor (Section 8) well enough to have designed one yourself, not having a working binary. Do the descriptor exercise at the end of `gamepad.c`.
 
 Project leaders: bench-test `demo_code/01_gamepad_reference/` end to end, on a real board plugged into a real PC, before WS8. USB enumeration is uniquely unforgiving to debug blind: when something is wrong, the usual symptom is not an error message, it's the device simply not showing up, or Windows silently falling back to a generic (and wrong) driver. A leader who has seen this exact firmware enumerate correctly once has something concrete to compare a stuck group's board against.
 

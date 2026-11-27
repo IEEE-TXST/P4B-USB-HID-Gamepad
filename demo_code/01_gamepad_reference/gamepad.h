@@ -29,16 +29,15 @@
  */
 
 /*
- * WHAT: Declares the gamepad application's state struct and a few
- * gamepad-specific constants; adapted from NXP's usb_device_hid_mouse
- * example's equivalent header, with mouse-specific names replaced by
- * gamepad ones.
- * WHY: This struct and the CONTROLLER_ID selection are boilerplate every
- * USB device class in the SDK needs (tracking attach state, the active
- * configuration, the device handle); the one line that's genuinely
- * gamepad-specific is USB_HID_GAMEPAD_REPORT_LENGTH below, which must match
- * the report descriptor's actual byte layout exactly, or USB
- * enumeration/reporting breaks.
+ * Declares the gamepad application's state struct and a few gamepad-
+ * specific constants, adapted from NXP's usb_device_hid_mouse example's
+ * equivalent header with mouse-specific names replaced by gamepad ones.
+ * The struct and CONTROLLER_ID selection are boilerplate every USB device
+ * class in the SDK needs (tracking attach state, the active configuration,
+ * the device handle); the one genuinely gamepad-specific line is
+ * USB_HID_GAMEPAD_REPORT_LENGTH below, which must match the report
+ * descriptor's actual byte layout exactly or USB enumeration/reporting
+ * breaks.
  */
 
 #ifndef __USB_HID_GAMEPAD_H__
@@ -49,14 +48,13 @@
  ******************************************************************************/
 
 /*
- * WHAT: Selects which of this SDK's several possible USB hardware
- * controllers (EHCI, KHCI, LPCIP3511 variants) is actually present, based
- * on which USB_DEVICE_CONFIG_* macro the board's SDK config enabled.
- * WHY: The FRDM-KL26Z's chip has a KHCI (Full-Speed Kinetis Host/Device
- * Controller Interface) controller, so only that branch actually compiles
- * in for this board; the other branches exist so this same header can be
- * reused unmodified on other Kinetis/LPC parts with different USB
- * hardware.
+ * Selects which of this SDK's several possible USB hardware controllers
+ * (EHCI, KHCI, LPCIP3511 variants) is actually present, based on which
+ * USB_DEVICE_CONFIG_* macro the board's SDK config enabled. The FRDM-KL26Z
+ * chip has a KHCI (Full-Speed Kinetis Host/Device Controller Interface)
+ * controller, so only that branch compiles in for this board; the other
+ * branches exist so this same header can be reused unmodified on other
+ * Kinetis/LPC parts with different USB hardware.
  */
 #if defined(USB_DEVICE_CONFIG_EHCI) && (USB_DEVICE_CONFIG_EHCI > 0U)
 #define CONTROLLER_ID kUSB_ControllerEhci0
@@ -74,13 +72,12 @@
 #define USB_DEVICE_INTERRUPT_PRIORITY (3U)
 
 /*
- * WHAT: How many bytes one gamepad HID report contains: 1 byte X axis, 1
- * byte Y axis, 1 byte buttons.
- * WHY: This number must exactly match the report descriptor defined in
- * usb_device_descriptor.c; the report descriptor is what tells the host OS
- * how to interpret each byte, and gamepad.c's USB_DeviceHidGamepadAction
- * (which fills buffer[0..2]) must agree with both, or the host will
- * misread the gamepad's input.
+ * How many bytes one gamepad HID report contains: 1 byte X axis, 1 byte
+ * Y axis, 1 byte buttons. Must exactly match the report descriptor
+ * defined in usb_device_descriptor.c, since that descriptor is what tells
+ * the host OS how to interpret each byte; gamepad.c's
+ * USB_DeviceHidGamepadAction (which fills buffer[0..2]) must agree with
+ * both, or the host will misread the gamepad's input.
  */
 #define USB_HID_GAMEPAD_REPORT_LENGTH (0x03U) /* X, Y, buttons: matches the report descriptor in usb_device_descriptor.c */
 typedef struct _usb_hid_gamepad_struct

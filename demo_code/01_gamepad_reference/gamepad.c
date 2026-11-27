@@ -28,36 +28,101 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/*
- * WHAT: Turns this board into a real USB HID gamepad: a host PC sees it as
- * a standard 2-axis, 2-button game controller, with axis values driven by
- * the onboard accelerometer's tilt and buttons driven by SW1 and the touch
- * slider.
+/* ==========================================================================
+ *  P4B: A USB GAMEPAD, A STEP-BY-STEP LADDER
+ * ==========================================================================
  *
- * HOW: This file has two very different kinds of code in it, worth telling
- * apart while reading: (1) a block of gamepad-specific sensor-reading and
- * report-building functions (InitGamepadSensors through
- * USB_DeviceHidGamepadAction), written for this project, and (2) the
- * surrounding USB device stack plumbing (the class/device callbacks, ISR
- * handlers, USB_DeviceApplicationInit, main), which is almost entirely
- * unmodified boilerplate adapted from NXP's own shipped
- * usb_device_hid_mouse SDK example, with only names changed from
- * "mouse" to "gamepad". That second part implements the USB HID class
- * specification itself (enumeration, descriptor requests, endpoint
- * management) and is the same for essentially any HID device; it isn't
- * gamepad-specific and isn't walked through line by line below for that
- * reason, the manual's Section 7-8 cover it at the level that matters for
- * this project (why a mouse example was the right starting point, what
- * had to change and why).
+ *  Goal: make the board show up on your computer as a real USB game
+ *  controller with 2 axes and 2 buttons. Tilt the board and the axes move.
+ *  Press the buttons and the buttons light up. No driver to install.
  *
- * WHY: Starting from NXP's own verified, already-enumerating mouse example
- * rather than writing a USB device from scratch is a deliberate, sound
- * engineering choice: the USB HID class stack is complex and easy to get
- * subtly wrong, but changing only what's functionally different about a
- * gamepad (the report descriptor, endpoint reads replaced by sensor reads,
- * a few identifying strings) keeps the already-correct 95% of the code
- * completely untouched.
- */
+ *  THIS FILE IS DIFFERENT FROM THE OTHERS, in two ways:
+ *
+ *  1. THE USB PART IS ALREADY ON, AND YOU DO NOT TOUCH IT. USB is complex.
+ *     Everything from the line "USB HID class stack plumbing" further down
+ *     is NXP's own tested code, from their usb_device_hid_mouse example,
+ *     with only the word "mouse" changed to "gamepad". It handles the
+ *     enumeration conversation with the computer. You are not expected to
+ *     write it. Leave it alone.
+ *
+ *  2. THE BOARD ALREADY WORKS AS A GAMEPAD BEFORE YOU DO ANYTHING. With
+ *     every step switched off, the board enumerates as a gamepad and
+ *     sends a report where everything is zero: the sticks are centered and
+ *     no button is pressed. Your job is to bring the sensors in, one at a
+ *     time, so that the numbers in the report start to move.
+ *
+ *  BEFORE YOU START: SET UP YOUR PROJECT
+ *
+ *    USB needs NXP's whole USB software stack wired together correctly, and
+ *    the plain SDK wizard does not set that up. So this project does NOT
+ *    start from the wizard. Instead:
+ *
+ *    1. Import NXP's example: in MCUXpresso's Quickstart Panel choose
+ *       "Import SDK example(s)...", and pick  usb_device_hid_mouse  (the
+ *       "bm", bare-metal variant). It is a working mouse. You will turn
+ *       it into a gamepad.
+ *    2. In the imported project's source folder, delete mouse.c and
+ *       mouse.h. Then bring in gamepad.c and gamepad.h from this
+ *       demo_code folder.
+ *    3. Replace these three imported files with the ones from this
+ *       demo_code folder: usb_device_descriptor.c, usb_device_descriptor.h
+ *       and pin_mux.c.
+ *    4. Leave everything else the example came with alone.
+ *
+ *    The manual (P4B_3, Section 6) explains the "why". Ask a project leader
+ *    if the import step is unfamiliar.
+ *
+ *    Only STEPS 3 and 4 below need extra driver files (I2C and touch). The
+ *    imported mouse example does not include them. Those two steps say
+ *    exactly what to add. Everything before them works with no extra files.
+ *
+ *  HOW TO USE THIS FILE
+ *
+ *    1. Read the STEP box. It explains the idea in plain words.
+ *    2. Select ALL the grey "//" code lines under it (the whole block).
+ *    3. Press  Cmd + /  (Mac)  or  Ctrl + /  (Windows)  to turn them ON.
+ *    4. Build, flash, and test in your web browser (see below).
+ *    5. Do the "TRY IT" exercise, then move on to the next STEP.
+ *
+ *  Do the steps IN ORDER. Each step is one self-contained block, so after
+ *  you turn on a step the program always builds with no errors. Each box
+ *  has a "NEEDS" line telling you which earlier steps must be on.
+ *
+ *  THE ONE RULE
+ *
+ *    Text inside  / * ... * /  boxes is explanation. Leave it alone.
+ *    Lines starting with  //  are code that is switched off. Those are the
+ *    only lines you ever turn on.
+ *
+ *  HOW TO SEE WHAT THE BOARD IS DOING
+ *
+ *    Plug the board into your computer using the SECOND USB connector (the
+ *    one that is NOT the programming/SDA port). Then open a web browser
+ *    and go to a gamepad tester page (for example gamepad-tester.com). The
+ *    browser shows the board as a gamepad, with live bars for each axis and
+ *    lights for each button. NOTE: browsers often only show a gamepad after
+ *    you press a button on it once, so press SW1 or wiggle the tilt if
+ *    nothing shows up.
+ *
+ *  HOW THIS FILE IS LAID OUT
+ *
+ *    PART A (STEPS 1 to 4): helper functions, one per input. Nothing
+ *    changes on the board in this part. Each step just has to build.
+ *
+ *    PART B (STEPS 5 to 7): wires those helpers into the report that is
+ *    sent to the computer, and you watch the gamepad come alive.
+ *
+ *  THE REPORT. Every ~10 ms the board sends the computer 3 bytes:
+ *
+ *      byte 0   X axis, -127 to 127
+ *      byte 1   Y axis, -127 to 127
+ *      byte 2   bit 0 = button 1, bit 1 = button 2, other bits unused
+ *
+ *    How the computer knows that those 3 bytes mean "an X axis, a Y axis
+ *    and two buttons" is written in the "report descriptor" in
+ *    usb_device_descriptor.c. That descriptor is the real heart of this
+ *    project. The manual's Section 8 explains it byte by byte.
+ * ========================================================================== */
 #include "usb_device_config.h"
 #include "usb.h"
 #include "usb_device.h"
@@ -83,9 +148,7 @@
 #endif
 
 #include "pin_mux.h"
-#include "fsl_i2c.h"
 #include "fsl_gpio.h"
-#include "fsl_tsi_v4.h"
 /*******************************************************************************
  * Definitions
  ******************************************************************************/
@@ -112,10 +175,9 @@ static void USB_DeviceApplicationInit(void);
  ******************************************************************************/
 
 /*
- * WHAT: The USB-visible report buffer and this device's overall state
- * struct.
- * WHY: USB_DATA_ALIGNMENT and USB_GLOBAL are SDK macros ensuring this
- * buffer sits in memory this chip's USB hardware can actually DMA to/from
+ * The USB-visible report buffer and this device's overall state struct.
+ * USB_DATA_ALIGNMENT and USB_GLOBAL are SDK macros ensuring this buffer
+ * sits in memory this chip's USB hardware can actually DMA to/from
  * directly; g_UsbDeviceHidGamepad.buffer (set in
  * USB_DeviceApplicationInit) points at this same array, so
  * USB_DeviceHidGamepadAction writes reports straight into USB-ready
@@ -151,213 +213,476 @@ usb_device_class_config_list_struct_t g_UsbDeviceHidConfigList = {
  * Code
  ******************************************************************************/
 
-/*
- * ---------------- Sensors: accelerometer (I2C0), SW1 button (GPIO), and
- * the touch slider (TSI0), all reused verbatim from P1. See the manual,
- * Section 9, for the mg-to-axis scaling this function performs. ----------------
- */
-static uint8_t g_accelAddr = 0U;
-static i2c_master_transfer_t g_accelXfer;
-static tsi_calibration_data_t g_tsiBaseline;
+/* ==========================================================================
+ *  PART A, STEP 1: BUTTON 1 (THE SW1 PUSH BUTTON)
+ *
+ *  CONCEPT
+ *    Two small helper functions for the simplest input.
+ *
+ *    InitButton1  sets the SW1 pin as an INPUT (it reads a voltage, it does
+ *                 not drive one). Same as P1 Demo 1.
+ *    ReadButton1  returns true while the button is held down. SW1 is wired
+ *                 so that pressed reads as LOW (0 volts), so we test for
+ *                 "equals 0". A button that reads 0 when pressed is called
+ *                 ACTIVE LOW.
+ *
+ *  NEEDS: nothing. Safe to flash right away. Defined, not yet used.
+ *
+ *  TRY IT
+ *    Turn the block on and build.
+ *
+ *  NEXT: go to STEP 2.
+ * ========================================================================== */
 
-/* Same I2C register read/write shape as P1's accelerometer demo and
-   P4-A's command handlers; see those files for the full explanation. */
-static bool AccelReadRegs(uint8_t reg, uint8_t *dst, uint32_t count)
-{
-    g_accelXfer.slaveAddress = g_accelAddr;
-    g_accelXfer.direction = kI2C_Read;
-    g_accelXfer.subaddress = reg;
-    g_accelXfer.subaddressSize = 1U;
-    g_accelXfer.data = dst;
-    g_accelXfer.dataSize = count;
-    g_accelXfer.flags = kI2C_TransferDefaultFlag;
-    return I2C_MasterTransferBlocking(I2C0, &g_accelXfer) == kStatus_Success;
-}
+//void InitButton1(void)
+//{
+//    gpio_pin_config_t swConfig;
+//
+//    swConfig.pinDirection = kGPIO_DigitalInput;
+//    swConfig.outputLogic = 0U;
+//
+//    GPIO_PinInit(BOARD_SW1_GPIO, BOARD_SW1_GPIO_PIN, &swConfig);
+//}
+//
+//bool ReadButton1(void)
+//{
+//    return (0U == GPIO_ReadPinInput(BOARD_SW1_GPIO, BOARD_SW1_GPIO_PIN));
+//}
 
-static bool AccelWriteReg(uint8_t reg, uint8_t value)
-{
-    uint8_t buf[1];
-    buf[0] = value;
-    g_accelXfer.slaveAddress = g_accelAddr;
-    g_accelXfer.direction = kI2C_Write;
-    g_accelXfer.subaddress = reg;
-    g_accelXfer.subaddressSize = 1U;
-    g_accelXfer.data = buf;
-    g_accelXfer.dataSize = 1U;
-    g_accelXfer.flags = kI2C_TransferDefaultFlag;
-    return I2C_MasterTransferBlocking(I2C0, &g_accelXfer) == kStatus_Success;
-}
 
-/*
- * WHAT: One-time setup for all three input sources this gamepad reads:
- * the accelerometer (both axes), SW1 (button 1), and the touch slider
- * (button 2).
- * HOW: Accelerometer probing/configuration is the same probe-then-
- * standby-range-active sequence as P1/P4-A; SW1 is configured as a plain
- * digital input; the touch slider is initialized and calibrated exactly
- * as in P1's touch demo, but only used as a simple threshold button here
- * (button 2), not a continuous slider position.
- * WHY: Reusing three already-verified P1 peripheral setups, rather than
- * writing new ones, is deliberate: this project's actual new work is
- * turning those readings into a valid USB HID report, not re-solving I2C
- * or TSI configuration a third time.
- */
-static void InitGamepadSensors(void)
-{
-    static const uint8_t kAccelAddresses[] = {0x1CU, 0x1DU, 0x1EU, 0x1FU};
-    i2c_master_config_t masterConfig;
-    gpio_pin_config_t swConfig;
-    tsi_config_t tsiConfig;
-    uint32_t i;
 
-    /* Accelerometer, I2C0. */
-    I2C_MasterGetDefaultConfig(&masterConfig);
-    masterConfig.baudRate_Bps = 100000U;
-    I2C_MasterInit(I2C0, &masterConfig, CLOCK_GetFreq(I2C0_CLK_SRC));
-    for (i = 0U; i < sizeof(kAccelAddresses); i++)
-    {
-        uint8_t whoAmI = 0U;
-        g_accelAddr = kAccelAddresses[i];
-        if (AccelReadRegs(0x0DU, &whoAmI, 1U) && (whoAmI == 0xC7U))
-        {
-            break;
-        }
-        g_accelAddr = 0U;
-    }
-    if (g_accelAddr != 0U)
-    {
-        AccelWriteReg(0x2AU, 0x00U);
-        AccelWriteReg(0x0EU, 0x01U); /* +/-4g, 0.488 mg/LSB */
-        AccelWriteReg(0x2AU, 0x0DU);
-    }
 
-    /* SW1 push button = button 1. */
-    swConfig.pinDirection = kGPIO_DigitalInput;
-    swConfig.outputLogic = 0U;
-    GPIO_PinInit(BOARD_SW1_GPIO, BOARD_SW1_GPIO_PIN, &swConfig);
 
-    /* Touch slider (one electrode is enough for a simple threshold button) = button 2. */
-    TSI_GetNormalModeDefaultConfig(&tsiConfig);
-    TSI_Init(TSI0, &tsiConfig);
-    TSI_EnableModule(TSI0, true);
-    TSI_Calibrate(TSI0, &g_tsiBaseline);
-}
+/* ==========================================================================
+ *  PART A, STEP 2: TURNING A TILT INTO A JOYSTICK POSITION
+ *
+ *  CONCEPT
+ *    The accelerometer reports tilt in milli-g (thousandths of Earth's
+ *    gravity): flat is about 0, tilted on its side is about +/-1000, and a
+ *    hard shake can read several thousand. But the report's axis byte only
+ *    holds -127 to +127. ScaleMgToAxis converts one into the other:
+ *
+ *      1. multiply by 127 and divide by 1000, so +/-1000 mg (roughly a 45
+ *         degree tilt) becomes full deflection, +/-127
+ *      2. CLAMP: anything beyond +/-127 is cut back to exactly +/-127
+ *
+ *    The clamp is the important line. Without it, a hard tilt would give a
+ *    number outside the byte's range, and the cast to a byte would silently
+ *    WRAP it around into a nonsense value, maybe even the opposite sign.
+ *    The joystick would suddenly jump to the other side just when you
+ *    pushed it hardest. Clamping guarantees "tilted hard" always means
+ *    "pushed all the way to that side".
+ *
+ *    No hardware needed for this step: it is plain maths.
+ *
+ *  NEEDS: nothing. Safe to flash right away. Defined, not yet used.
+ *
+ *  TRY IT
+ *    Turn the block on and build. Work these out on paper: what does
+ *    ScaleMgToAxis give for 500? For 1000? For 3000? For -3000?
+ *    (Answers: 63, 127, 127, -127.)
+ *
+ *  NEXT: go to STEP 3.
+ * ========================================================================== */
 
-/*
- * WHAT: Reads one accelerometer axis (X or Y, selected by which MSB
- * register is passed in) and converts it to milli-g.
- * HOW: Reads 2 bytes starting at msbReg, unpacks the 14-bit-in-16-bit value
- * (same shift-by-2 unpacking as P1), then scales by 488/1000 for this
- * chip's 0.488 mg/count sensitivity at +/-4g range.
- * WHY: Factored out as its own function (rather than inlined twice) since
- * USB_DeviceHidGamepadAction below needs the identical conversion for both
- * X and Y, just starting at a different register.
- */
-static int16_t ReadAccelAxisMg(uint8_t msbReg)
-{
-    uint8_t raw[2];
-    int16_t rawCounts;
-    if ((g_accelAddr == 0U) || !AccelReadRegs(msbReg, raw, 2U))
-    {
-        return 0;
-    }
-    rawCounts = (int16_t)((uint16_t)(raw[0] << 8) | raw[1]) / 4; /* 14-bit left-justified, see P1 Section 12 */
-    return (int16_t)((int32_t)rawCounts * 488 / 1000);
-}
+//int8_t ScaleMgToAxis(int16_t mg)
+//{
+//    int32_t scaled = ((int32_t)mg * 127) / 1000;
+//
+//    if (scaled > 127)
+//    {
+//        scaled = 127;
+//    }
+//
+//    if (scaled < -127)
+//    {
+//        scaled = -127;
+//    }
+//
+//    return (int8_t)scaled;
+//}
 
-/* Scales a milli-g reading to the report's -127..127 axis range. +/-1000 mg
-   (roughly a 45-degree tilt) maps to full deflection; anything beyond that
-   clamps rather than wrapping, so a hard tilt reads as "fully pushed," not
-   as a nonsense value. */
-/*
- * WHAT: Converts a milli-g tilt reading into the signed byte range
- * (-127..127) a USB HID joystick axis report expects.
- * HOW: Scales mg linearly by 127/1000, then clamps the result to the
- * -127..127 range instead of letting it overflow or wrap.
- * WHY: The clamp is the important line here, not the scaling: without it,
- * a hard tilt beyond +/-1000 mg would produce a scaled value outside the
- * int8_t range, and the cast to (int8_t) in
- * USB_DeviceHidGamepadAction below would silently wrap it into a
- * nonsensical, possibly opposite-signed value. Clamping first guarantees
- * "tilted hard" always reads as "fully pushed to one side," the behavior a
- * host game or application actually expects from a joystick axis.
- */
-static int8_t ScaleMgToAxis(int16_t mg)
-{
-    int32_t scaled = ((int32_t)mg * 127) / 1000;
-    if (scaled > 127)
-    {
-        scaled = 127;
-    }
-    if (scaled < -127)
-    {
-        scaled = -127;
-    }
-    return (int8_t)scaled;
-}
 
-/*
- * WHAT: Reads the touch slider's electrode 1 and reports whether it's
- * currently being touched.
- * HOW: Same software-triggered polling TSI read as P1's demo, then
- * compares the live counter against the calibrated baseline plus a fixed
- * threshold.
- * WHY: Reused as a simple boolean button here, not the continuous 0-100
- * slider position P1's dashboard computed: a gamepad button only needs a
- * yes/no touch decision, so the extra math P1 does to combine two
- * electrodes into a position isn't needed for this use.
- */
-static bool ReadTouchButton(void)
-{
-    uint16_t counter;
-    int32_t delta;
 
-    TSI_SetMeasuredChannelNumber(TSI0, BOARD_TSI_ELECTRODE_1);
-    TSI_StartSoftwareTrigger(TSI0);
-    while (0U == (TSI_GetStatusFlags(TSI0) & kTSI_EndOfScanFlag))
-    {
-    }
-    counter = TSI_GetCounter(TSI0);
-    TSI_ClearStatusFlags(TSI0, kTSI_EndOfScanFlag);
 
-    delta = (int32_t)counter - (int32_t)g_tsiBaseline.calibratedData[BOARD_TSI_ELECTRODE_1];
-    return delta > 100; /* same kind of noise-floor threshold P1's touch slider work used */
-}
 
-/* Builds one gamepad report from live sensor readings and sends it. Called
-   once to kick off the first report, and then again every time the
-   previous one finishes sending (Section 10 of the manual explains why
-   that pattern needs no timer of its own). */
-/*
- * WHAT: The core of this whole project: reads every sensor once, packs the
- * result into the 3-byte HID report format, and hands it to the USB stack
- * to transmit.
- * HOW: Reads both accelerometer axes and both buttons, scales the axes via
- * ScaleMgToAxis, packs the two button booleans into individual bits of
- * buffer[2] (bit 0 = SW1, bit 1 = touch), then calls USB_DeviceHidSend to
- * queue the report on the IN endpoint.
- * WHY: This function is called from USB_DeviceHidGamepadCallback's
- * kUSB_DeviceHidEventSendResponse case (further down), i.e. every time the
- * PREVIOUS report finishes transmitting, this immediately builds and sends
- * the next one. That self-sustaining chain (send triggers a callback,
- * which triggers the next send) is what gives the host a continuous stream
- * of fresh sensor data with no polling timer of its own needed on the
- * firmware side; see the manual, Section 10, for the full reasoning.
- */
+/* ==========================================================================
+ *  PART A, STEP 3: THE ACCELEROMETER (REUSED FROM P1 DEMO 4)
+ *
+ *  CONCEPT
+ *    Nothing new. This is the same accelerometer code as P1 Demo 4. Read
+ *    that demo's boxes if any of it is unfamiliar. In short:
+ *
+ *      AccelReadRegs / AccelWriteReg   talk to the chip's numbered
+ *                                      "mailboxes" over I2C
+ *      InitAccelerometer               find the chip on one of four
+ *                                      addresses, put it in standby, set
+ *                                      +/- 4 g, switch it on
+ *      ReadAccelAxisMg                 read ONE axis (X or Y, chosen by
+ *                                      which register you pass in) and
+ *                                      convert to milli-g
+ *
+ *    ReadAccelAxisMg is its own function because the report needs the same
+ *    conversion for both X and Y, just starting at a different register.
+ *
+ *  !! BEFORE YOU TURN THIS ON: ADD THE I2C DRIVER TO YOUR PROJECT.
+ *  !! The mouse example you imported never uses I2C, so it did not include
+ *  !! the I2C driver files. Without them the build fails with errors about
+ *  !! I2C_MasterInit and similar names "undefined". To add them, copy these
+ *  !! two files from the SDK folder
+ *  !!      SDK_2_2_0_FRDM-KL26Z/devices/MKL26Z4/drivers/
+ *  !! into your project's  drivers  folder:
+ *  !!      fsl_i2c.c      fsl_i2c.h
+ *  !! If it still does not build, ask a project leader.
+ *
+ *  NEEDS: STEPS 1 and 2 already on, and the two driver files added.
+ *
+ *  TRY IT
+ *    Turn the block on and build. If it builds, the I2C driver is in.
+ *
+ *  NEXT: go to STEP 4.
+ * ========================================================================== */
+
+//#include "fsl_i2c.h"
+//
+//uint8_t g_accelAddr = 0U;
+//i2c_master_transfer_t g_accelXfer;
+//
+//bool AccelReadRegs(uint8_t reg, uint8_t *dst, uint32_t count)
+//{
+//    g_accelXfer.slaveAddress = g_accelAddr;
+//    g_accelXfer.direction = kI2C_Read;
+//    g_accelXfer.subaddress = reg;
+//    g_accelXfer.subaddressSize = 1U;
+//    g_accelXfer.data = dst;
+//    g_accelXfer.dataSize = count;
+//    g_accelXfer.flags = kI2C_TransferDefaultFlag;
+//
+//    return I2C_MasterTransferBlocking(I2C0, &g_accelXfer) == kStatus_Success;
+//}
+//
+//bool AccelWriteReg(uint8_t reg, uint8_t value)
+//{
+//    uint8_t buf[1];
+//
+//    buf[0] = value;
+//
+//    g_accelXfer.slaveAddress = g_accelAddr;
+//    g_accelXfer.direction = kI2C_Write;
+//    g_accelXfer.subaddress = reg;
+//    g_accelXfer.subaddressSize = 1U;
+//    g_accelXfer.data = buf;
+//    g_accelXfer.dataSize = 1U;
+//    g_accelXfer.flags = kI2C_TransferDefaultFlag;
+//
+//    return I2C_MasterTransferBlocking(I2C0, &g_accelXfer) == kStatus_Success;
+//}
+//
+//void InitAccelerometer(void)
+//{
+//    static const uint8_t kAccelAddresses[] = {0x1CU, 0x1DU, 0x1EU, 0x1FU};
+//    i2c_master_config_t masterConfig;
+//    uint32_t i;
+//
+//    I2C_MasterGetDefaultConfig(&masterConfig);
+//    masterConfig.baudRate_Bps = 100000U;
+//    I2C_MasterInit(I2C0, &masterConfig, CLOCK_GetFreq(I2C0_CLK_SRC));
+//
+//    for (i = 0U; i < sizeof(kAccelAddresses); i++)
+//    {
+//        uint8_t whoAmI = 0U;
+//
+//        g_accelAddr = kAccelAddresses[i];
+//
+//        if (AccelReadRegs(0x0DU, &whoAmI, 1U) && (whoAmI == 0xC7U))
+//        {
+//            break;
+//        }
+//
+//        g_accelAddr = 0U;
+//    }
+//
+//    if (g_accelAddr != 0U)
+//    {
+//        AccelWriteReg(0x2AU, 0x00U);
+//        AccelWriteReg(0x0EU, 0x01U);
+//        AccelWriteReg(0x2AU, 0x0DU);
+//    }
+//}
+//
+//int16_t ReadAccelAxisMg(uint8_t msbReg)
+//{
+//    uint8_t raw[2];
+//    int16_t rawCounts;
+//
+//    if ((g_accelAddr == 0U) || !AccelReadRegs(msbReg, raw, 2U))
+//    {
+//        return 0;
+//    }
+//
+//    rawCounts = (int16_t)((uint16_t)(raw[0] << 8) | raw[1]) / 4;
+//
+//    return (int16_t)((int32_t)rawCounts * 488 / 1000);
+//}
+
+
+
+
+
+/* ==========================================================================
+ *  PART A, STEP 4: THE TOUCH PAD AS A BUTTON (REUSED FROM P1 DEMO 5)
+ *
+ *  CONCEPT
+ *    The same touch sensing as P1 Demo 5, but simpler: we only need a
+ *    yes/no answer ("is a finger on pad E1?"), not a position.
+ *
+ *      InitTouch         start the touch hardware, then measure the "no
+ *                        touch" baseline. So do not touch the pad when the
+ *                        board starts.
+ *      ReadTouchButton   scan pad E1 once, wait for it, and return true if
+ *                        the reading is more than 100 above the baseline.
+ *
+ *    The threshold of 100 is the same kind of noise margin as P1: an
+ *    untouched pad never reads exactly the same twice.
+ *
+ *  !! BEFORE YOU TURN THIS ON: ADD THE TOUCH DRIVER TO YOUR PROJECT, the
+ *  !! same way as STEP 3. Copy these two files from
+ *  !!      SDK_2_2_0_FRDM-KL26Z/devices/MKL26Z4/drivers/
+ *  !! into your project's  drivers  folder:
+ *  !!      fsl_tsi_v4.c      fsl_tsi_v4.h
+ *
+ *  NEEDS: STEPS 1 to 3 already on, and the two driver files added.
+ *
+ *  TRY IT
+ *    Turn the block on and build. That finishes Part A: all four helpers
+ *    exist. Part B puts them to work.
+ *
+ *  NEXT: go to STEP 5.
+ * ========================================================================== */
+
+//#include "fsl_tsi_v4.h"
+//
+//tsi_calibration_data_t g_tsiBaseline;
+//
+//void InitTouch(void)
+//{
+//    tsi_config_t tsiConfig;
+//
+//    TSI_GetNormalModeDefaultConfig(&tsiConfig);
+//    TSI_Init(TSI0, &tsiConfig);
+//    TSI_EnableModule(TSI0, true);
+//    TSI_Calibrate(TSI0, &g_tsiBaseline);
+//}
+//
+//bool ReadTouchButton(void)
+//{
+//    uint16_t counter;
+//    int32_t delta;
+//
+//    TSI_SetMeasuredChannelNumber(TSI0, BOARD_TSI_ELECTRODE_1);
+//    TSI_StartSoftwareTrigger(TSI0);
+//
+//    while (0U == (TSI_GetStatusFlags(TSI0) & kTSI_EndOfScanFlag))
+//    {
+//    }
+//
+//    counter = TSI_GetCounter(TSI0);
+//    TSI_ClearStatusFlags(TSI0, kTSI_EndOfScanFlag);
+//
+//    delta = (int32_t)counter - (int32_t)g_tsiBaseline.calibratedData[BOARD_TSI_ELECTRODE_1];
+//
+//    return delta > 100;
+//}
+
+
+
+
+
+/* ==========================================================================
+ *  THE REPORT BUILDER (PART B: STEPS 5 TO 7 ARE INSIDE THIS FUNCTION)
+ *
+ *  USB_DeviceHidGamepadAction is called whenever the board needs to send the
+ *  next 3-byte report. It builds the report and hands it to the USB stack.
+ *  It is called once to start things off, and then again every time the
+ *  PREVIOUS report finishes sending. That chain (a send finishing triggers
+ *  the next send) needs no timer of its own. The pace comes from the
+ *  computer asking for data roughly every 10 ms.
+ *
+ *  THE STARTING POINT, ALREADY ON: the function begins by setting all 3
+ *  bytes to ZERO, then sends them. That alone is a working gamepad with
+ *  centered sticks and no buttons pressed. Each step below ADDS something
+ *  to those bytes. Because they only add, the steps never fight each other.
+ *
+ *  WHY EACH STEP SETS UP ITS SENSOR "THE FIRST TIME THROUGH": every step
+ *  below begins with a small  static bool ...Ready  check. It runs the
+ *  sensor's Init function exactly once, the first time this function is
+ *  called, and then never again. This keeps each step a single
+ *  self-contained block. (The sensor setup is quick, and this function was
+ *  already reading sensors here.)
+ * ========================================================================== */
+
 static usb_status_t USB_DeviceHidGamepadAction(void)
 {
-    int16_t xMg = ReadAccelAxisMg(0x01U); /* OUT_X_MSB */
-    int16_t yMg = ReadAccelAxisMg(0x03U); /* OUT_Y_MSB */
-    bool button1 = (0U == GPIO_ReadPinInput(BOARD_SW1_GPIO, BOARD_SW1_GPIO_PIN)); /* active-low */
-    bool button2 = ReadTouchButton();
+    g_UsbDeviceHidGamepad.buffer[0] = 0U;
+    g_UsbDeviceHidGamepad.buffer[1] = 0U;
+    g_UsbDeviceHidGamepad.buffer[2] = 0U;
 
-    g_UsbDeviceHidGamepad.buffer[0] = (uint8_t)ScaleMgToAxis(xMg);
-    g_UsbDeviceHidGamepad.buffer[1] = (uint8_t)ScaleMgToAxis(yMg);
-    g_UsbDeviceHidGamepad.buffer[2] = (uint8_t)((button1 ? 0x01U : 0U) | (button2 ? 0x02U : 0U));
+
+
+    /* ======================================================================
+     *  PART B, STEP 5: BUTTON 1 COMES ALIVE
+     *
+     *  CONCEPT
+     *    First time through, set the button pin up. Every time through, if
+     *    the button is down, set BIT 0 of byte 2. The "|=" means "OR this
+     *    bit in": it turns that one bit on and leaves the others alone.
+     *
+     *  NEEDS: STEP 1 already on. Safe to flash right away.
+     *
+     *  TRY IT
+     *    Turn this on, build and flash. Plug the board into the SECOND USB
+     *    connector and open a gamepad tester page in your browser. Press
+     *    SW1 and watch "button 1" light up. Release and it goes dark. You
+     *    just made a USB device. Nothing else on it moves yet.
+     *
+     *  NEXT: go to STEP 6.
+     * ==================================================================== */
+
+    //static bool button1Ready = false;
+    //
+    //if (!button1Ready)
+    //{
+    //    InitButton1();
+    //    button1Ready = true;
+    //}
+    //
+    //if (ReadButton1())
+    //{
+    //    g_UsbDeviceHidGamepad.buffer[2] |= 0x01U;
+    //}
+
+
+
+    /* ======================================================================
+     *  PART B, STEP 6: THE TWO AXES (TILT)
+     *
+     *  CONCEPT
+     *    Read the accelerometer's X tilt (register 0x01) and Y tilt
+     *    (register 0x03), convert each to milli-g, scale each to the
+     *    -127..127 range, and store them in bytes 0 and 1.
+     *
+     *    The cast  (uint8_t)  puts a signed number (-127 to 127) into an
+     *    unsigned byte. That is intended: the descriptor tells the computer
+     *    to read those bytes back as SIGNED numbers, so -1 travels as 0xFF
+     *    and is read back as -1.
+     *
+     *  NEEDS: STEPS 1 to 3 and STEP 5 already on.
+     *
+     *  TRY IT
+     *    Turn this on, build and flash. In the browser, tilt the board left
+     *    and right, then forward and back. The X and Y bars should move
+     *    smoothly. Lay it flat and they should sit near the middle. Tilt
+     *    it hard past 45 degrees and the bar should pin at the end and STAY
+     *    there. That is the clamp from STEP 2 working.
+     *
+     *  NEXT: go to STEP 7.
+     * ==================================================================== */
+
+    //static bool accelReady = false;
+    //
+    //if (!accelReady)
+    //{
+    //    InitAccelerometer();
+    //    accelReady = true;
+    //}
+    //
+    //g_UsbDeviceHidGamepad.buffer[0] = (uint8_t)ScaleMgToAxis(ReadAccelAxisMg(0x01U));
+    //g_UsbDeviceHidGamepad.buffer[1] = (uint8_t)ScaleMgToAxis(ReadAccelAxisMg(0x03U));
+
+
+
+    /* ======================================================================
+     *  PART B, STEP 7: BUTTON 2 (TOUCH)
+     *
+     *  CONCEPT
+     *    Same idea as button 1, but with the touch pad, and BIT 1 of byte
+     *    2 (0x02) instead of bit 0.
+     *
+     *  NEEDS: STEPS 1 to 4 and STEPS 5 and 6 already on.
+     *
+     *  TRY IT
+     *    Turn this on, build and flash. Do not touch the pad as the board
+     *    starts. In the browser, touch pad E1 and watch "button 2" light
+     *    up. You now have a complete 2 axis, 2 button gamepad.
+     *
+     *  NEXT: go to the exercises just below.
+     * ==================================================================== */
+
+    //static bool touchReady = false;
+    //
+    //if (!touchReady)
+    //{
+    //    InitTouch();
+    //    touchReady = true;
+    //}
+    //
+    //if (ReadTouchButton())
+    //{
+    //    g_UsbDeviceHidGamepad.buffer[2] |= 0x02U;
+    //}
+
+
 
     return USB_DeviceHidSend(g_UsbDeviceHidGamepad.hidHandle, USB_HID_GAMEPAD_ENDPOINT_IN, g_UsbDeviceHidGamepad.buffer,
                              USB_HID_GAMEPAD_REPORT_LENGTH);
 }
+
+
+
+
+
+/* ==========================================================================
+ *  EXERCISES
+ *
+ *  1. Swap the axes. In STEP 6, swap the two register numbers (0x01U and
+ *     0x03U). Which way does the cursor-like movement go now?
+ *
+ *  2. Invert an axis. Put a minus sign in front of the Y value in STEP 6, so
+ *     tilting forward moves it the other way. Games often want this.
+ *
+ *  3. Change the sensitivity. In STEP 2, change 1000 to 500. The stick now
+ *     reaches full deflection at half the tilt. Try 2000. Which feels
+ *     better for a game?
+ *
+ *  4. Add a dead zone. A real stick rests at exactly zero, but the board
+ *     is never perfectly still. In STEP 2, make ScaleMgToAxis return 0 for
+ *     any tilt smaller than, say, 50 mg. The bars stop twitching when flat.
+ *
+ *  5. Make it respond faster. In usb_device_descriptor.h, find
+ *     FS_HID_GAMEPAD_INTERRUPT_IN_INTERVAL (10 milliseconds) and try 1.
+ *     Does it feel smoother in the browser? Why does a smaller number mean
+ *     more USB traffic?
+ *
+ *  6. A THIRD BUTTON, by changing the descriptor. This is the real USB
+ *     design exercise, and it is safe because the descriptor's total
+ *     length does not change. In usb_device_descriptor.c, find the button
+ *     block of the report descriptor. Make exactly THREE byte changes:
+ *
+ *         Usage Maximum (Button 2)   0x29U, 0x02U  becomes  0x29U, 0x03U
+ *         Report Count (2)           0x95U, 0x02U  becomes  0x95U, 0x03U
+ *         Padding Report Size (6)    0x75U, 0x06U  becomes  0x75U, 0x05U
+ *
+ *     Three buttons use 3 bits, and the padding must shrink from 6 bits to 5
+ *     so the byte still adds up to 8. Then in the report builder, set bit
+ *     2 (0x04U) of byte 2 from something, like a second touch pad. In the
+ *     browser, a third button should appear. If the computer rejects the
+ *     device, one of your numbers is wrong. Compare bit counts: 3 + 5 = 8.
+ *
+ *  WHERE TO GO NEXT
+ *    P4B is the end of the USB work. You started from a working example,
+ *    changed only what a gamepad needs, and understood the part that
+ *    matters most: the report descriptor.
+ * ========================================================================== */
 
 /*
  * ==================== USB HID class stack plumbing below ====================
@@ -697,14 +1022,12 @@ void USB1_IRQHandler(void)
 #endif
 
 /*
- * WHAT: One-time bring-up of the USB hardware/clocks/stack, this board's
+ * One-time bring-up of the USB hardware/clocks/stack, this board's
  * sensors, and the HID class driver, ending with the device actually
- * starting to advertise itself on the bus.
- * WHY: This is standard USB_DeviceClassInit/USB_DeviceRun boilerplate the
- * SDK requires for any HID device; the one project-specific line is the
- * InitGamepadSensors() call inserted into the middle of it, right where
- * NXP's original mouse example would have initialized its own input
- * source.
+ * starting to advertise itself on the bus. Standard
+ * USB_DeviceClassInit/USB_DeviceRun boilerplate the SDK requires for any
+ * HID device. Nothing in this function is gamepad-specific. (The sensors
+ * are set up by the report builder, the first time it runs.)
  */
 static void USB_DeviceApplicationInit(void)
 {
@@ -803,11 +1126,6 @@ static void USB_DeviceApplicationInit(void)
     g_UsbDeviceHidGamepad.hidHandle = (class_handle_t)NULL;
     g_UsbDeviceHidGamepad.deviceHandle = NULL;
     g_UsbDeviceHidGamepad.buffer = s_GamepadBuffer;
-
-    /* This is the one line in this whole function that's gamepad-specific:
-       bring up the accelerometer, button, and touch slider before the USB
-       stack can possibly ask for the first report. */
-    InitGamepadSensors();
 
 #if (defined(USB_DEVICE_CHARGER_DETECT_ENABLE) && (USB_DEVICE_CHARGER_DETECT_ENABLE > 0U)) && \
     ((defined(FSL_FEATURE_SOC_USBDCD_COUNT) && (FSL_FEATURE_SOC_USBDCD_COUNT > 0U)) ||        \
@@ -947,9 +1265,9 @@ void USB_DeviceAppTask(void *parameter)
 #endif
 
 /*
- * WHAT: Program entry point: bring up the board, start the USB gamepad,
- * then service whichever USB task functions this SDK build needs.
- * WHY: Note there's no application logic of its own in this loop: once
+ * Program entry point: brings up the board, starts the USB gamepad, then
+ * services whichever USB task functions this SDK build needs. There's
+ * no application logic of its own in this loop: once
  * USB_DeviceApplicationInit() has started the device, everything that
  * matters (reading sensors, building reports, sending them) happens
  * inside the callback chain rooted at kUSB_DeviceHidEventSendResponse,

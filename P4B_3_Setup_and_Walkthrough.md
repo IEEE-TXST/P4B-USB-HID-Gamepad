@@ -2,7 +2,16 @@
 
 *Part of the P4-B manual split. See `P4B_1_Start_Here.md` for the full file list and how to use this manual.*
 
-**Before you start writing code:** this project is the one exception to "create a blank project via the wizard" elsewhere in this series. USB needs NXP's full device stack (chapter-9 enumeration, HID class handling, the KHCI controller driver) already wired together correctly, which the plain SDK wizard doesn't set up for you. Instead, use MCUXpresso's Quickstart Panel **"Import SDK example(s)..."** option and import `usb_device_hid_mouse` (the `bm`, bare-metal variant) directly. That gives you a real, working, managed-build project with USB already configured correctly; from there, follow Section 6 to see exactly what changes and why, referencing `demo_code/01_gamepad_reference/` for the finished result if you get stuck.
+**Before you start writing code:** this project is the one exception to "create a blank project via the wizard" elsewhere in this series. USB needs NXP's full device stack (chapter-9 enumeration, HID class handling, the KHCI controller driver) already wired together correctly, which the plain SDK wizard doesn't set up for you. Instead, use MCUXpresso's Quickstart Panel **"Import SDK example(s)..."** option and import `usb_device_hid_mouse` (the `bm`, bare-metal variant) directly. That gives you a real, working, managed-build project with USB already configured correctly.
+
+**Then bring in the gamepad code** (this is the whole setup; the same steps are written at the top of `gamepad.c`):
+
+1. In the imported project, delete `mouse.c` and `mouse.h`, and bring in `gamepad.c` and `gamepad.h` from `demo_code/01_gamepad_reference/`.
+2. Replace the imported `usb_device_descriptor.c`, `usb_device_descriptor.h` and `pin_mux.c` with the ones from that folder. (The `pin_mux.c` sets up the pins for the button, accelerometer and touch pad. If you forget it, the program builds and runs but those inputs do nothing, with no error message.)
+3. Leave everything else alone. The USB stack files the example came with are already right.
+4. **Before you turn on Step 3 (accelerometer) and Step 4 (touch) in `gamepad.c`:** the mouse example doesn't use I2C or touch, so it didn't include their drivers. Copy `fsl_i2c.c/.h` and `fsl_tsi_v4.c/.h` from `SDK_2_2_0_FRDM-KL26Z/devices/MKL26Z4/drivers/` into your project's `drivers` folder. Steps 1, 2 and 5 need nothing extra.
+
+`gamepad.c` is a step-by-step file: it already works as an all-zero gamepad, and you bring the button, the tilt axes and the touch pad in one at a time, checking each in a browser gamepad tester. The sections below are the background for what you are doing, and a fallback if you get stuck. Section 6 explains what changed from the mouse and why.
 
 ---
 
